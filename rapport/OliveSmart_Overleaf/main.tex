@@ -1,0 +1,300 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.0cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{enumitem}
+
+\graphicspath{{figures/}}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=green!35!black,
+  urlcolor=blue!55!black,
+  citecolor=green!35!black
+}
+
+\title{\textbf{OliveSmart: An Intelligent Geospatial Platform for Automated Olive Tree Counting and Variety Management Using Microservices and Deep Learning}}
+
+\author{
+  Abdellah\thanks{Corresponding author. Replace with your full name, institution, and email before submission.} \\
+  \small Department of Computer Engineering \\
+  \small Academic Project -- Subject 3.5 [OLV-7]
+}
+
+\date{\small December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Accurately counting olive trees, monitoring their spatial distribution, and supporting irrigation decisions remain time-consuming manual tasks for many Moroccan olive farms. This paper presents \textbf{OliveSmart}, a containerized geospatial software platform developed for academic project [OLV-7] that integrates aerial olive tree detection using YOLOv8, PostgreSQL/PostGIS spatial management, real-time meteorological and irrigation indicators from NASA POWER, stateless JWT security through Spring Cloud Gateway, and an interactive Leaflet satellite web interface. To ensure scientific transparency and operational safety, the platform separates trained and untrained AI components: the YOLOv8n detector runs real live inference in Docker, while the pending leaf/fruit variety classifier explicitly returns \texttt{HTTP 503 MODEL\_NOT\_READY} rather than generating simulated predictions, and uncertain variety assignments are routed to a human verification queue. On a validation subset of 200 images (959 annotated olive trees) from the public \texttt{Project-AgML/olive\_tree\_crown\_detection} dataset, the trained YOLOv8n detector achieves a precision of 0.883, a recall of 0.725, $\text{mAP@50} = 0.7763$, and $\text{mAP@50:95} = 0.4120$ at 2.9\,ms/image on a Tesla T4 GPU.
+\end{abstract}
+
+\noindent\textbf{Keywords:} Olive tree detection; Precision agriculture; YOLOv8; PostGIS; Microservices; Spring Cloud Gateway; FastAPI; NASA POWER; Leaflet.
+
+\section*{Code Metadata}
+\begin{table}[h!]
+\centering
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}lp{4.7cm}p{8.2cm}@{}}
+\toprule
+\textbf{Nr.} & \textbf{Code metadata description} & \textbf{Value} \\
+\midrule
+C1 & Current code version & v0.3.0 (MVP + live YOLOv8 integration) \\
+C2 & Permanent link to repository & \textit{Insert your GitHub repository URL} \\
+C3 & Permanent link to reproducible capsule & N/A (Google Colab training notebooks included) \\
+C4 & Legal Code License & MIT License \\
+C5 & Code versioning system used & Git \\
+C6 & Languages, tools, and services used & Java 21, Python 3.11, TypeScript, Spring Boot 3.4.2, Spring Cloud Gateway 2024.0.0, Spring Security, JJWT, FastAPI, PyTorch CPU, Ultralytics YOLOv8, React 18, Leaflet, PostgreSQL 16, PostGIS 3.4, Docker, GitHub Actions \\
+C7 & Compilation \& environment requirements & Docker Desktop with Docker Compose \\
+C8 & Developer documentation / manual & \texttt{README.md} \& \texttt{ai-service/training/README.md} \\
+C9 & Support email for questions & \textit{Insert your academic email} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Motivation and Significance}
+Olive cultivation plays a major economic and agricultural role in Morocco. Estimating the exact number of trees inside a parcel, tracking tree locations over time, managing cultivar varieties, and adjusting irrigation according to local climate conditions are traditionally performed through manual field surveys. These approaches are slow, costly, and difficult to scale across large orchards.
+
+Recent advances in computer vision and Geographic Information Systems (GIS) enable automated tree crown detection from aerial imagery. However, many academic prototypes remain isolated scripts or notebooks that lack spatial database persistence, secure API access, meteorological context, or an interactive interface usable by agronomists.
+
+\textbf{OliveSmart} addresses this software integration gap under Subject 3.5 [OLV-7]. The primary contribution of this work is a clean, reproducible, containerized platform structured as a pragmatic microservices architecture that connects:
+\begin{itemize}[leftmargin=1.5em]
+  \item a \textbf{Spring Cloud Gateway} entrypoint routing traffic with CORS enforcement to the business backend and AI service;
+  \item a \textbf{Spring Boot} business service secured with stateless HS256 JWT authentication and BCrypt password hashing;
+  \item a \textbf{PostgreSQL/PostGIS} geospatial repository storing parcel polygons, tree coordinates, varieties, and analysis histories;
+  \item a \textbf{Python/FastAPI} vision worker hosting real YOLOv8 olive tree detection and pixel-to-GPS bounding-box projection;
+  \item a live \textbf{NASA POWER} weather connector providing 7-day agricultural climate indicators and rule-based irrigation recommendations;
+  \item an interactive \textbf{React + TypeScript + Leaflet} web client supporting parcel drawing, satellite visualization, AI uploads, KPI dashboards, and human review tracking.
+\end{itemize}
+
+\section{Software Description}
+
+\subsection{Software Architecture}
+OliveSmart adopts a lightweight, decoupled microservices architecture orchestrated by Docker Compose (Figure~\ref{fig:arch}). Rather than prematurely fragmenting into many minimal services, responsibilities are isolated across five active containers:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{\texttt{frontend} (React 18 + TypeScript + Vite + Leaflet, port 5173):} Single-page application providing JWT login/registration, interactive OpenStreetMap/Esri Satellite mapping, parcel drawing, AI image upload, weather display, KPI statistics, and system health diagnostics.
+  \item \textbf{\texttt{api-gateway} (Spring Cloud Gateway, port 8085):} Unified entrypoint routing \texttt{/api/**} to the Spring Boot backend and \texttt{/ai/**} (with prefix stripping) to the FastAPI AI service, with centralized CORS configuration and header deduplication.
+  \item \textbf{\texttt{backend} (Java 21 + Spring Boot 3.4.2, port 8080):} Core business API managing authentication, CRUD operations for parcels, trees, and varieties, PostGIS area computation, multipart AI orchestration, NASA POWER weather retrieval, uncertainty review endpoints, and agricultural statistics.
+  \item \textbf{\texttt{ai-service} (Python 3.11 + FastAPI + PyTorch CPU + Ultralytics YOLOv8, port 8000):} Dedicated vision inference worker exposing \texttt{/health}, \texttt{/detect-trees}, and \texttt{/classify-variety}.
+  \item \textbf{\texttt{db} (PostgreSQL 16 + PostGIS 3.4, port 5432):} Persistent relational and geospatial database storing geometries in WGS84 (\texttt{EPSG:4326}).
+\end{enumerate}
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[
+  node distance=1.15cm and 1.45cm,
+  box/.style={draw=green!35!black, fill=green!6, rounded corners=4pt, minimum width=2.75cm, minimum height=1.0cm, align=center, font=\small},
+  ext/.style={draw=blue!45!black, fill=blue!5, rounded corners=4pt, minimum width=2.55cm, minimum height=0.95cm, align=center, font=\small},
+  arr/.style={-{Stealth[length=2.4mm]}, thick, draw=black!75}
+]
+  \node[box] (fe) {Frontend\\React + Leaflet\\(:5173)};
+  \node[box, right=of fe] (gw) {API Gateway\\Spring Cloud Gateway\\(:8085)};
+  \node[box, above right=0.5cm and 1.5cm of gw] (be) {Backend\\Spring Boot + JWT\\(:8080)};
+  \node[box, below right=0.5cm and 1.5cm of gw] (ai) {AI Service\\FastAPI + YOLOv8\\(:8000)};
+  \node[ext, right=1.4cm of be] (db) {PostgreSQL 16\\+ PostGIS 3.4\\(:5432)};
+  \node[ext, above=0.75cm of db] (nasa) {NASA POWER\\Daily AG API\\(HTTPS)};
+
+  \draw[arr] (fe) -- node[above, font=\scriptsize]{REST / JWT} (gw);
+  \draw[arr] (gw) -- node[above left, font=\scriptsize]{\texttt{/api/**}} (be);
+  \draw[arr] (gw) -- node[below left, font=\scriptsize]{\texttt{/ai/**}} (ai);
+  \draw[arr] (be) -- node[left, font=\scriptsize]{Multipart} (ai);
+  \draw[arr] (be) -- node[above, font=\scriptsize]{JPA / GIS} (db);
+  \draw[arr] (be) -- node[above left, font=\scriptsize]{T2M/Rain/RH2M} (nasa);
+\end{tikzpicture}
+\caption{Overall containerized microservices architecture of the OliveSmart platform orchestrated with Docker Compose.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Detection and Geolocation Workflow}
+Figure~\ref{fig:workflow} details the end-to-end aerial image processing pipeline connecting the web interface to the YOLOv8 detector and PostGIS persistence layer.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[
+  node distance=0.65cm and 0.9cm,
+  step/.style={draw=green!40!black, fill=green!5, rounded corners=3pt, minimum width=2.25cm, minimum height=0.85cm, align=center, font=\scriptsize},
+  arr/.style={-{Stealth[length=2.1mm]}, thick, draw=black!75}
+]
+  \node[step] (s1) {1. Upload JPG/PNG\\+ Parcel GPS Bounds};
+  \node[step, right=of s1] (s2) {2. Spring Boot\\Store + Log \texttt{Analysis}};
+  \node[step, right=of s2] (s3) {3. FastAPI\\YOLOv8n Inference};
+  \node[step, right=of s3] (s4) {4. Pixel $\to$ GPS\\Projection};
+  \node[step, right=of s4] (s5) {5. PostGIS Save\\+ Leaflet Marker};
+
+  \draw[arr] (s1) -- (s2);
+  \draw[arr] (s2) -- (s3);
+  \draw[arr] (s3) -- (s4);
+  \draw[arr] (s4) -- (s5);
+\end{tikzpicture}
+\caption{End-to-end olive tree detection and pixel-to-GPS geolocation workflow.}
+\label{fig:workflow}
+\end{figure}
+
+\subsection{Dataset and Geospatial Data Model}
+The relational-geospatial schema models four main entities:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{\texttt{Parcel}:} Stores the parcel boundary as \texttt{geometry(Polygon,4326)}. Its real-world surface area in hectares is computed automatically in PostGIS via:
+  \begin{equation}
+    \text{Area}_{\text{ha}} = \frac{\text{ST\_Area}(\text{boundary::geography})}{10\,000}.
+  \end{equation}
+  \item \textbf{\texttt{Tree}:} Stores each olive tree location as \texttt{geometry(Point,4326)}, its origin (\texttt{MANUAL} or \texttt{YOLO\_DETECTION}), detection confidence, assigned variety, and review status (\texttt{UNKNOWN}, \texttt{UNCERTAIN}, or \texttt{CONFIRMED}).
+  \item \textbf{\texttt{Variety}:} Pre-seeded with Moroccan olive cultivars referenced in [OLV-7] (\textit{Picholine marocaine}, \textit{Haouzia}, and \textit{Menara}).
+  \item \textbf{\texttt{Analysis}:} Records every detection or classification request with status (\texttt{PENDING}, \texttt{COMPLETED}, \texttt{MODEL\_NOT\_READY}, or \texttt{FAILED}), stored image path, detected count, and raw JSON output.
+\end{itemize}
+
+For object detection training, OliveSmart uses the public \texttt{Project-AgML/olive\_tree\_crown\_detection} dataset from Hugging Face, containing 5,842 high-resolution RGB aerial images ($5472 \times 3648$\,px) with normalized bounding boxes $(c_x, c_y, w, h) \in [0, 1]^4$. A shuffled subset of 1,000 images (800 train / 200 validation) was resized to a maximum dimension of 1024\,px while preserving normalized YOLO labels.
+
+\subsection{Software Functionalities}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Pixel-to-GPS Projection:} Assuming north-up aerial imagery with bounding coordinates $(\text{lat}_{\min}, \text{lat}_{\max}, \text{lon}_{\min}, \text{lon}_{\max})$ and dimensions $(W, H)$, each YOLOv8 bounding-box center $(c_x, c_y)$ is projected as:
+  \begin{equation}
+    \text{lon} = \text{lon}_{\min} + \frac{c_x}{W}(\text{lon}_{\max} - \text{lon}_{\min}), \qquad
+    \text{lat} = \text{lat}_{\max} - \frac{c_y}{H}(\text{lat}_{\max} - \text{lat}_{\min}).
+  \end{equation}
+  \item \textbf{Variety Classification \& Uncertainty Queue:} A lightweight \textbf{MobileNetV3-Small} training script and Colab notebook are provided in \texttt{ai-service/training/}. Until \texttt{olive\_variety\_best.pt} is deployed, \texttt{POST /classify-variety} transparently returns \texttt{HTTP 503 MODEL\_NOT\_READY}. Trees flagged as \texttt{UNCERTAIN} appear in \texttt{GET /api/trees/uncertain} and can be confirmed via \texttt{PUT /api/parcels/\{parcelId\}/trees/\{treeId\}/verify-variety}.
+  \item \textbf{Real-Time Weather \& Irrigation (NASA POWER):} Using the PostGIS centroid of each parcel, \texttt{WeatherService} fetches the last 7 consolidated days of temperature (\texttt{T2M}), precipitation (\texttt{PRECTOTCORR}), and relative humidity (\texttt{RH2M}), classifying irrigation priority into \texttt{HIGH}, \texttt{MODERATE}, or \texttt{LOW}.
+  \item \textbf{Security \& CI:} Stateless Bearer JWT authentication protects all business endpoints. A GitHub Actions workflow (\texttt{.github/workflows/ci.yml}) builds the backend, compiles the frontend, and validates Python syntax on every push or pull request.
+\end{itemize}
+
+\section{Illustrative Examples and Experimental Results}
+
+\subsection{Platform Interfaces}
+Figure~\ref{fig:ui} presents screenshots captured directly from the running Docker Compose deployment of OliveSmart, illustrating authentication, interactive OpenStreetMap and Esri Satellite parcel mapping with live NASA POWER weather, the agricultural statistics dashboard, system health diagnostics, and Swagger API documentation.
+
+\begin{figure}[h!]
+\centering
+\begin{subfigure}[b]{0.48\textwidth}
+  \includegraphics[width=\textwidth]{fig_login.png}
+  \caption{JWT authentication screen (login / register).}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\textwidth}
+  \includegraphics[width=\textwidth]{fig_map.png}
+  \caption{Parcel map with PostGIS area and NASA POWER weather.}
+\end{subfigure}
+
+\vspace{0.3cm}
+\begin{subfigure}[b]{0.48\textwidth}
+  \includegraphics[width=\textwidth]{fig_satellite.png}
+  \caption{Esri World Imagery satellite layer over Meknès.}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\textwidth}
+  \includegraphics[width=\textwidth]{fig_stats.png}
+  \caption{Agricultural KPI dashboard and variety breakdown.}
+\end{subfigure}
+
+\vspace{0.3cm}
+\begin{subfigure}[b]{0.48\textwidth}
+  \includegraphics[width=\textwidth]{fig_health.png}
+  \caption{System health showing live \texttt{olive\_yolo\_best.pt} status.}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\textwidth}
+  \includegraphics[width=\textwidth]{fig_swagger.png}
+  \caption{Interactive Swagger/OpenAPI backend documentation.}
+\end{subfigure}
+\caption{Live screenshots of the deployed OliveSmart platform running inside Docker Compose.}
+\label{fig:ui}
+\end{figure}
+
+\subsection{YOLOv8n Validation Performance}
+The detector (\texttt{yolov8n.pt} base, 3.13M parameters, 8.6 GFLOPs) was trained for 30 epochs at \texttt{imgsz=640} and batch size 16 on Google Colab (Tesla T4 GPU, 14,913\,MiB VRAM, PyTorch 2.14.1+cu130, Ultralytics 8.4.254). Table~\ref{tab:yolo} and Figure~\ref{fig:metrics} report the exact validation metrics obtained on the 200-image validation split (959 annotated olive trees, 28 background images, 0 corrupt).
+
+\begin{table}[h!]
+\centering
+\small
+\caption{Validation performance of the trained YOLOv8n olive tree detector on \texttt{Project-AgML/olive\_tree\_crown\_detection} (200 images, 959 instances, Tesla T4 GPU).}
+\label{tab:yolo}
+\begin{tabular}{@{}lc@{}}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Precision ($P$) & 0.883 (88.3\%) \\
+Recall ($R$) & 0.725 (72.5\%) \\
+$\text{mAP@50}$ & \textbf{0.7763} \\
+$\text{mAP@50:95}$ & \textbf{0.4120} \\
+Preprocess / Inference / Postprocess (T4) & 2.0 / 2.9 / 1.1\,ms / image \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h!]
+\centering
+\includegraphics[width=0.72\textwidth]{fig_yolo_metrics.png}
+\caption{Validation metrics of the trained YOLOv8n olive tree detector on 200 images (959 instances).}
+\label{fig:metrics}
+\end{figure}
+
+\subsection{Qualitative Live Detection Samples}
+Figure~\ref{fig:yolo_samples} shows real outputs produced by the containerized \texttt{olive\_yolo\_best.pt} model on satellite screenshots uploaded through OliveSmart at confidence threshold 0.25. On zoomed-out map screenshots with lower canopy resolution, the detector remains conservative (1 detection each with confidences 0.321 and 0.288), illustrating the expected domain shift between high-resolution UAV training imagery and lower-resolution web map screenshots.
+
+\begin{figure}[h!]
+\centering
+\begin{subfigure}[b]{0.48\textwidth}
+  \includegraphics[width=\textwidth]{yolo_detect_1.png}
+  \caption{Sample upload 1 (933$\times$425\,px, 1 detection, mean conf. 0.321).}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\textwidth}
+  \includegraphics[width=\textwidth]{yolo_detect_5.png}
+  \caption{Sample upload 5 (794$\times$485\,px, 1 detection, mean conf. 0.288).}
+\end{subfigure}
+\caption{Real inference outputs of \texttt{olive\_yolo\_best.pt} executed inside the Dockerized FastAPI service.}
+\label{fig:yolo_samples}
+\end{figure}
+
+\section{Impact, Limitations, and Future Work}
+OliveSmart provides an extensible, open-source software foundation that bridges deep learning object detection with real-world GIS management and agricultural climate monitoring. By strictly separating trained models from pending ones, the platform encourages rigorous, reproducible academic evaluation.
+
+Several limitations define the current scope and guide future work toward full [OLV-7] coverage:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Model breadth:} Only YOLOv8n has been trained so far. Future experiments will train MobileNetV3-Small on the IPB \textit{Olive leaves -- cultivars} dataset (DOI \texttt{10.34620/dadosipb/TVYE8K}), add non-DL baselines (HSV/ExG thresholding and color/texture SVM), compare ResNet50/EfficientNet/ViT and Faster R-CNN, apply probability calibration, and export ONNX models.
+  \item \textbf{Domain shift \& georeferencing:} High-resolution UAV imagery matches the training distribution far better than zoomed-out web map screenshots. Adding GeoTIFF support via \texttt{rasterio} will further improve positional accuracy for orthomosaics.
+  \item \textbf{Infrastructure extensions:} Public unauthenticated pulls for \texttt{minio/minio} are restricted on Docker Hub and Quay.io; local persistent volumes (\texttt{./data/uploads}) are used currently. Future extensions will add an S3-compatible mirror, RabbitMQ asynchronous jobs, and Sentinel-2 NDVI vegetation indices.
+\end{enumerate}
+
+\section{Conclusions}
+This paper presented \textbf{OliveSmart}, a containerized microservices platform combining Spring Cloud Gateway, Spring Boot with JWT security, PostgreSQL/PostGIS, FastAPI with PyTorch CPU and YOLOv8, live NASA POWER weather data, and an interactive Leaflet frontend. The trained YOLOv8n detector achieves $\text{mAP@50} = 0.7763$ and 88.3\% precision on 200 validation images (959 trees) from \texttt{Project-AgML/olive\_tree\_crown\_detection}, while the platform enforces transparent AI status reporting and human-in-the-loop variety review.
+
+\section*{CRediT Authorship Contribution Statement}
+\textbf{Abdellah:} Conceptualization, Software, Data curation, Methodology, Investigation, Visualization, Writing -- original draft.
+
+\section*{Declaration of Competing Interest}
+The author declares no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Acknowledgements}
+The author thanks the supervising faculty for the Subject 3.5 [OLV-7] specification and acknowledges the open-source communities behind Project AgML, Ultralytics YOLO, PyTorch, PostGIS, Leaflet, and NASA POWER.
+
+\begin{thebibliography}{9}
+\bibitem{agml}
+Project AgML. \textit{olive\_tree\_crown\_detection Dataset}. Hugging Face.
+\url{https://huggingface.co/datasets/Project-AgML/olive_tree_crown_detection}
+
+\bibitem{ultralytics}
+Jocher G, Chaurasia A, Qiu J. \textit{Ultralytics YOLOv8}. Software, 2023.
+\url{https://github.com/ultralytics/ultralytics}
+
+\bibitem{nasapower}
+NASA Langley Research Center. \textit{Prediction Of Worldwide Energy Resources (POWER) Project}.
+\url{https://power.larc.nasa.gov/}
+
+\bibitem{postgis}
+PostGIS Project Steering Committee. \textit{PostGIS -- Spatial and Geographic Objects for PostgreSQL}.
+\url{https://postgis.net/}
+
+\bibitem{ipb}
+Instituto Polit\'ecnico de Bragan\c{c}a (IPB). \textit{Olive leaves -- cultivars}.
+\url{https://doi.org/10.34620/dadosipb/TVYE8K}
+\end{thebibliography}
+
+\end{document}

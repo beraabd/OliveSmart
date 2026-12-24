@@ -1,0 +1,6 @@
+# Dépendances ML lourdes — à activer à l'Étape 5 lors de l'intégration des modèles entraînés
+# (garde le build Docker rapide et léger pendant les étapes 1 à 4)
+torch
+torchvision
+ultralytics
+opencv-python-headless
